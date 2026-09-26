@@ -122,3 +122,18 @@ python tools/stanmore2_sounds.py status <ADDRESS>
 python tools/stanmore2_sounds.py set <ADDRESS> media off
 python tools/stanmore2_sounds.py set <ADDRESS> power off
 ```
+
+## 추가 확인: 다른 경로가 있는가
+
+- **Interaction Sounds(Power)의 의미:** Stanmore II 화면의 라벨은 `sounds_screen_power` = "Power" 하나뿐이다.
+  `0x10`이 끄는 소리의 범위는 APK에 정의되어 있지 않다(펌웨어가 결정한다).
+  "Alerts include wear detection and power off" 문구(`sounds_and_prompts_section_footer_interaction_sounds`)는
+  신형 BLE 기기 화면(`fragment_sounds_and_prompts`)용이고, Stanmore II 화면(`fragment_sounds`)에서는 쓰이지 않는다.
+- **Qualcomm GAIA:** `com/qualcomm/qti/libraries/gaia/d.java`의 명령 이름 표에는
+  `COMMAND_SET_TONE_CONFIGURATION(258)`, `COMMAND_SET_VOICE_PROMPT_CONTROL` 등이 있다.
+  하지만 앱이 실제로 보내는 GAIA 명령은 OTA 관련(`TAGaiaOTAService`: 16385/16386 알림 등록, upgrade)뿐이다.
+  GAIA OTA(`Feature.GAIA_OTA_UPDATE`)는 `M4/b.java`에서 OZZY에만 켜져 있고,
+  Stanmore II는 `TYMPHANY_OTA_UPDATE`(characteristic `FA302D24-…`)를 쓴다.
+  → 앱이 Stanmore II와 GAIA로 통신하는 코드는 없다.
+- **Zound UI_SOUNDS(`Connection` 비트):** 서비스 `0000fccd-…`/`0000aa00-…`를 가진 기기에서만 쓰인다.
+  Stanmore II가 이 서비스를 광고하는지는 APK로 알 수 없다. nRF Connect의 서비스 목록으로 확인할 수 있다(읽기만 하므로 위험 없음).
