@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>렌티큘러 인터레이서</title>
+<style>
+  :root { --bg:#111; --fg:#eee; --mut:#999; --ac:#4fa3ff; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:1000px; margin:0 auto; padding:24px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--mut); margin:0 0 20px; font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+  label { display:block; font-size:13px; color:var(--mut); }
+  input, select { width:100%; box-sizing:border-box; margin-top:4px; padding:8px; background:#1d1d1d; color:var(--fg); border:1px solid #333; border-radius:6px; font-size:14px; }
+  button { padding:10px 16px; background:var(--ac); color:#000; border:0; border-radius:6px; font-weight:600; cursor:pointer; margin:16px 8px 0 0; }
+  button.sec { background:#2a2a2a; color:var(--fg); }
+  #thumbs { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  #thumbs img { height:80px; border-radius:4px; border:1px solid #333; }
+  section { margin-top:28px; }
+  h2 { font-size:16px; margin:0 0 8px; }
+  #preview { width:100%; max-width:480px; aspect-ratio:var(--ar,1); background:#000 center/cover no-repeat; border-radius:8px; }
+  .info { font-size:13px; color:var(--mut); line-height:1.6; white-space:pre-line; }
+  input[type=range] { padding:0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>렌티큘러 인터레이서</h1>
+  <p class="sub">이미지 2장 이상을 렌즈 피치에 맞춰 세로 줄로 섞어 인쇄용 PNG를 만듭니다. 출력 후 렌티큘러 시트를 줄 방향에 맞춰 붙이면 각도에 따라 그림이 바뀝니다.</p>
+
+  <label>이미지 (보는 순서대로 선택, 2~12장)
+    <input type="file" id="files" accept="image/*" multiple>
+  </label>
+  <div id="thumbs"></div>
+
+  <div class="grid" style="margin-top:16px">
+    <label>렌즈 LPI (시트 사양)<input type="number" id="lpi" value="60" step="0.01" min="10"></label>
+    <label>프린터 DPI<input type="number" id="dpi" value="600" step="1" min="150"></label>
+    <label>가로 (mm)<input type="number" id="wmm" value="100" min="10"></label>
+    <label>세로 (mm)<input type="number" id="hmm" value="100" min="10"></label>
+    <label>순서 뒤집기 (좌↔우)
+      <select id="rev"><option value="0">아니오</option><option value="1">예</option></select>
+    </label>
+  </div>
+
+  <button id="go">인쇄용 PNG 만들기</button>
+  <button id="pitch" class="sec">피치 테스트 시트</button>
+
+  <section>
+    <h2>미리보기 (슬라이더로 보는 각도 흉내)</h2>
+    <input type="range" id="angle" min="0" max="1" step="0.001" value="0" style="max-width:480px;width:100%">
+    <div id="preview"></div>
+  </section>
+
+  <section>
+    <h2>메모</h2>
+    <div class="info" id="info">LPI는 렌즈 시트에 적힌 값을 쓰세요. 실제 피치는 시트마다 조금씩 달라서 '피치 테스트 시트'를 먼저 뽑아 보는 걸 권해요.
+테스트 시트를 렌즈 아래에 두고 정면에서 봤을 때 한 칸이 통째로 한 색(검정 또는 흰색)으로 보이는 LPI가 정답이에요. 그 값을 위 LPI 칸에 넣으세요.
+인쇄할 때는 '실제 크기(100%)'로, 배율 조정 없이 뽑아야 합니다.
+줄은 세로 방향이라 좌우로 기울이면 바뀌어요(플립). 상하 플립을 원하면 이미지를 90° 돌려서 만든 뒤 출력물도 돌려서 쓰세요.</div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let imgs = [];
+
+$('files').addEventListener('change', async e => {
+  imgs = await Promise.all([...e.target.files].slice(0, 12).map(f => new Promise((res, rej) => {
+    const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(f);
+  })));
+  $('thumbs').innerHTML = '';
+  imgs.forEach(im => { const t = im.cloneNode(); $('thumbs').appendChild(t); });
+  updatePreview();
+});
+
+function params() {
+  const lpi = +$('lpi').value, dpi = +$('dpi').value;
+  const W = Math.round(+$('wmm').value / 25.4 * dpi);
+  const H = Math.round(+$('hmm').value / 25.4 * dpi);
+  return { lpi, dpi, W, H };
+}
+
+// 이미지를 W×H에 꽉 차게(cover) 그린 픽셀 데이터
+function coverData(im, W, H) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const s = Math.max(W / im.naturalWidth, H / im.naturalHeight);
+  const w = im.naturalWidth * s, h = im.naturalHeight * s;
+  g.drawImage(im, (W - w) / 2, (H - h) / 2, w, h);
+  return g.getImageData(0, 0, W, H).data;
+}
+
+function interlace() {
+  if (imgs.length < 2) { alert('이미지를 2장 이상 선택하세요.'); return null; }
+  const { lpi, dpi, W, H } = params();
+  if (W * H > 120e6) { alert('해상도가 너무 큽니다. 크기나 DPI를 줄이세요.'); return null; }
+  const list = $('rev').value === '1' ? [...imgs].reverse() : imgs;
+  const n = list.length;
+  const srcs = list.map(im => coverData(im, W, H));
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); const out = g.createImageData(W, H);
+  const pitchPx = dpi / lpi;            // 렌즈 1개당 픽셀(소수 허용)
+  // 렌즈 하나 안에서 왼쪽→오른쪽 열은 오른쪽→왼쪽 시점에 해당하므로 뒤집어 배치
+  const colSrc = new Uint8Array(W);
+  for (let x = 0; x < W; x++) {
+    const phase = ((x + 0.5) / pitchPx) % 1;
+    colSrc[x] = n - 1 - Math.min(n - 1, Math.floor(phase * n));
+  }
+  const d = out.data;
+  for (let y = 0; y < H; y++) {
+    const row = y * W * 4;
+    for (let x = 0; x < W; x++) {
+      const i = row + x * 4, s = srcs[colSrc[x]];
+      d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = 255;
+    }
+  }
+  g.putImageData(out, 0, 0);
+  return { c, lpi, dpi, W, H, n, pitchPx };
+}
+
+function download(canvas, name) {
+  canvas.toBlob(b => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click();
+  }, 'image/png');
+}
+
+$('go').onclick = () => {
+  const r = interlace(); if (!r) return;
+  download(r.c, `lenticular_${r.n}img_${r.lpi}lpi_${r.dpi}dpi.png`);
+  $('info').textContent =
+    `생성 완료: ${r.W}×${r.H}px, 이미지 ${r.n}장, 렌즈당 ${r.pitchPx.toFixed(3)}px (장당 ${(r.pitchPx / r.n).toFixed(2)}px).\n` +
+    (r.pitchPx / r.n < 1.5 ? '⚠ 장당 픽셀이 너무 적어요. 이미지 수를 줄이거나 DPI를 높이세요.\n' : '') +
+    `인쇄 시 반드시 실제 크기(100%)로 출력하세요. PNG에 DPI 정보가 없으니 프린터 대화상자에서 ${+$('wmm').value}×${+$('hmm').value}mm로 맞추세요.`;
+};
+
+// 피치 테스트: LPI를 조금씩 바꾼 검정/흰 줄무늬 띠
+$('pitch').onclick = () => {
+  const { lpi, dpi } = params();
+  const bandH = Math.round(dpi * 0.4), W = Math.round(dpi * 3);
+  const steps = []; for (let k = -10; k <= 10; k++) steps.push(+(lpi + k * 0.1).toFixed(2));
+  const c = document.createElement('canvas'); c.width = W; c.height = bandH * steps.length;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  const labelW = Math.round(dpi * 0.6);
+  steps.forEach((L, i) => {
+    const p = dpi / L, y0 = i * bandH;
+    g.fillStyle = '#000';
+    for (let x = labelW; x < W; x++) if (((x + 0.5) / p) % 1 < 0.5) g.fillRect(x, y0, 1, bandH - 4);
+    g.font = `${Math.round(bandH * 0.45)}px sans-serif`; g.fillText(L.toFixed(1), 6, y0 + bandH * 0.65);
+  });
+  download(c, `pitch_test_${lpi}lpi_${dpi}dpi.png`);
+};
+
+// 화면 미리보기: 슬라이더 위치에 해당하는 이미지를 보여줌(살짝 섞어서)
+function updatePreview() {
+  if (!imgs.length) return;
+  const n = imgs.length, t = +$('angle').value * (n - 1);
+  const i = Math.round(t);
+  $('preview').style.backgroundImage = `url(${imgs[i].src})`;
+  $('preview').style.setProperty('--ar', imgs[0].naturalWidth / imgs[0].naturalHeight);
+}
+$('angle').oninput = updatePreview;
+window.addEventListener('deviceorientation', e => {
+  if (e.gamma == null || !imgs.length) return;
+  $('angle').value = Math.min(1, Math.max(0, (e.gamma + 30) / 60)); updatePreview();
+});
+</script>
+</body>
+</html>
